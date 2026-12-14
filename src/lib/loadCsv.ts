@@ -27,18 +27,24 @@ function catFieldSuffix(cat: string): string {
   return cat.replace(/\s+&\s+/g, "_").replace(/[\/-]/g, "_").replace(/\s+/g, "_");
 }
 
+// Fetched once per page load, shared across all CSV fetches.
+let _dataVersion: string | null = null;
+
+async function getDataVersion(): Promise<string> {
+  if (_dataVersion !== null) return _dataVersion;
+  try {
+    // Always fetch version.txt fresh — this is the source of truth for cache busting.
+    const res = await fetch("/data/version.txt", { cache: "no-store" });
+    _dataVersion = (await res.text()).trim() || Date.now().toString();
+  } catch {
+    _dataVersion = Date.now().toString();
+  }
+  return _dataVersion;
+}
+
 async function fetchCSV<T = Record<string, unknown>>(path: string): Promise<T[]> {
-  // Cache busting: use build time in production, current time in development
-  const version = process.env.NEXT_PUBLIC_BUILD_TIME || Date.now().toString();
-  const urlWithVersion = `${path}?v=${version}`;
-
-  // In development, disable cache to always get fresh data
-  // In production, use default caching (will cache per version)
-  const cacheOption = process.env.NODE_ENV === 'production'
-    ? { cache: "default" as RequestCache }
-    : { cache: "no-store" as RequestCache };
-
-  const res = await fetch(urlWithVersion, cacheOption);
+  const version = await getDataVersion();
+  const res = await fetch(`${path}?v=${version}`, { cache: "default" });
   const text = await res.text();
   const parsed = Papa.parse<T>(text, { header: true, skipEmptyLines: true });
   return (parsed.data as T[]) || [];
