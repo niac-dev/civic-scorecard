@@ -26,6 +26,7 @@ export type Meta = {
   preferred?: boolean | number | string; // tolerate csv typing
   pair_key?: string;
   points?: string | number; // total possible points for this action
+  vote_points?: string | number; // vote-only share of points (max for the non-origin chamber on bicameral bills)
   no_cosponsor_benefit?: boolean | number | string; // whether cosponsors can get positive points
   vote_result?: string; // e.g., "Passed House | Passed Senate" or "Failed Senate"
   vote_tallies?: string; // e.g., "Failed Senate: Nay: 83, Not Voting: 1, Present: 1, Yea: 15"

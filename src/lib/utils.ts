@@ -244,6 +244,67 @@ export function inferChamber(meta: { bill_number?: string; chamber?: string; dis
   return "";
 }
 
+type BillMetaLike = {
+  bill_number?: string;
+  action_types?: string;
+  points?: string | number;
+  vote_points?: string | number;
+  vote_tallies?: string;
+};
+
+/** True when vote_tallies records a vote in both the House and the Senate. */
+export function votedInBothChambers(meta: { vote_tallies?: string } | undefined): boolean {
+  const t = (meta?.vote_tallies || "").toLowerCase();
+  return t.includes("house") && t.includes("senate");
+}
+
+/**
+ * Chamber a bill was introduced in, from its bill number alone (H.Con.Res.86 → HOUSE).
+ * Unlike inferChamber this ignores the explicit chamber override, which is blanked
+ * for bills voted in both chambers.
+ */
+export function billOriginChamber(meta: BillMetaLike | undefined, col: string): "HOUSE" | "SENATE" | "" {
+  const bn = (meta?.bill_number || col || "").toString().trim().toUpperCase().replace(/^\d+\./, "");
+  if (bn.startsWith("H.") || bn.startsWith("H ") || bn.startsWith("H_")) return "HOUSE";
+  if (bn.startsWith("S.") || bn.startsWith("S ") || bn.startsWith("S_")) return "SENATE";
+  return "";
+}
+
+/** Members can only cosponsor bills introduced in their own chamber. */
+export function memberCanCosponsor(meta: BillMetaLike | undefined, col: string, memberChamber: string | undefined): boolean {
+  const origin = billOriginChamber(meta, col);
+  return !origin || !memberChamber || origin === memberChamber.toUpperCase();
+}
+
+/**
+ * Max points this member could earn on a bill. For a combined cosponsor + vote bill
+ * voted in both chambers, members of the other chamber can only earn the vote share
+ * (e.g. senators: 2 of H.Con.Res.86's 7 points).
+ */
+export function memberMaxPoints(meta: BillMetaLike | undefined, col: string, memberChamber: string | undefined): number {
+  const full = Number(meta?.points || 0);
+  const isCosponsor = (meta?.action_types || "").includes("cosponsor");
+  if (isCosponsor && !memberCanCosponsor(meta, col, memberChamber)) {
+    const votePts = Number(meta?.vote_points || 0);
+    if (votePts > 0) return votePts;
+  }
+  return full;
+}
+
+/**
+ * A bill voted in both chambers applies to everyone, except members with no recorded
+ * value at all (and no not-in-office flag): their chamber's roll call isn't in the data,
+ * e.g. senators on H.Con.Res.89 before its Senate vote is entered. Showing those rows
+ * would read as "Has Not Cosponsored, 0/7" for something a senator can't do.
+ */
+export function missingBicameralVote(meta: BillMetaLike | undefined, col: string, row: Record<string, unknown>): boolean {
+  if (!votedInBothChambers(meta)) return false;
+  const raw = row[col];
+  const blank = raw === null || raw === undefined || raw === "";
+  const notInOffice = Number(row[`${col}_not_in_office`] ?? 0) === 1;
+  return blank && !notInOffice;
+}
+
 export function formatDate(dateStr: string): string {
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',

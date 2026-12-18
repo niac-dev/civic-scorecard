@@ -14,15 +14,18 @@ function formatPositionLegislation(meta: Meta | undefined): string {
   return position === 'SUPPORT' ? 'Support' : 'Oppose';
 }
 
-function formatScoringDescription(meta: Meta | undefined): string | null {
+function formatScoringDescription(meta: Meta | undefined, voteOnlyPoints: number | null): string | null {
   const actionType = (meta as { action_types?: string })?.action_types || '';
   const isCosponsor = actionType.includes('cosponsor');
   const isVote = actionType.includes('vote');
   const maxPts = Number((meta as { points?: number })?.points || 0);
 
   if (isCosponsor && isVote && maxPts > 0) {
-    // Combined cosponsor + vote bill: explain all tiers
-    return `Cosponsor + Vote Yes = +${maxPts} pts · Vote Yes = +5 pts · Vote No = 0 pts`;
+    // Combined cosponsor + vote bill: explain all tiers. The vote-only credit
+    // varies per bill (e.g. 5 of 10 for H.Con.Res.38, 2 of 7 for H.Con.Res.86),
+    // so it's derived from the actual data rather than hardcoded.
+    const voteOnlyText = voteOnlyPoints !== null ? `+${voteOnlyPoints} pts` : 'partial credit';
+    return `Cosponsor + Vote Yes = +${maxPts} pts · Vote Yes Only = ${voteOnlyText} · Vote No = 0 pts`;
   }
   return null;
 }
@@ -48,6 +51,8 @@ export default function BillPage() {
   const [opposers, setOpposers] = useState<Row[]>([]);
   const [notVoting, setNotVoting] = useState<Row[]>([]);
   const [presentVoters, setPresentVoters] = useState<Row[]>([]);
+  const [cosponsors, setCosponsors] = useState<Row[]>([]);
+  const [voteOnlyPoints, setVoteOnlyPoints] = useState<number | null>(null);
   const [selectedMember, setSelectedMember] = useState<Row | null>(null);
   const [sponsorMember, setSponsorMember] = useState<Row | null>(null);
   const [allColumns, setAllColumns] = useState<string[]>([]);
@@ -59,6 +64,7 @@ export default function BillPage() {
   const [detailsExpanded, setDetailsExpanded] = useState<boolean>(false);
   const [presentExpanded, setPresentExpanded] = useState<boolean>(false);
   const [notVotingExpanded, setNotVotingExpanded] = useState<boolean>(false);
+  const [cosponsorsExpanded, setCosponsorsExpanded] = useState<boolean>(false);
   const [partyFilter, setPartyFilter] = useState<string>("");
   const [chamberFilter, setChamberFilter] = useState<string>("");
   const [manualScoringMeta, setManualScoringMeta] = useState<Map<string, string>>(new Map());
@@ -123,6 +129,8 @@ export default function BillPage() {
       const oppose: Row[] = [];
       const present: Row[] = []; // For votes where member voted "present"
       const notVotingList: Row[] = []; // For members who were absent
+      const cosponsorsList: Row[] = []; // For combined cosponsor+vote bills: who cosponsored, separate from vote outcome
+      let voteOnlyPointsValue: number | null = null; // Credit for voting yes without cosponsoring on a combined bill
 
       // Check if this is a cosponsor action or vote
       const actionType = (billMeta as { action_types?: string })?.action_types || '';
@@ -155,6 +163,18 @@ export default function BillPage() {
         const notInOffice = Number((row as Record<string, unknown>)[`${column}_not_in_office`] ?? 0) === 1;
         if (notInOffice) return;
 
+        // Track cosponsors separately for combined cosponsor+vote bills, independent
+        // of floor-vote outcome (a member can cosponsor and still be absent/present
+        // for the vote itself, so this check happens before those early returns).
+        if (isCosponsorAction && isVoteAction) {
+          const cosponsorCol = `${column}_cosponsor`;
+          const didCosponsor = Number((row as Record<string, unknown>)[cosponsorCol] ?? 0) === 1;
+          const isSponsorRow = sponsorRow && row.bioguide_id === sponsorRow.bioguide_id;
+          if (didCosponsor && !isSponsorRow) {
+            cosponsorsList.push(row);
+          }
+        }
+
         // Absent members go to Not Voting list
         const absentCol = `${column}_absent`;
         const wasAbsent = Number((row as Record<string, unknown>)[absentCol] ?? 0) === 1;
@@ -176,6 +196,12 @@ export default function BillPage() {
           if (isNonVotingDelegate(row)) return;
           if (val > 0) {
             support.push(row); // Voted in favor (with or without cosponsoring)
+            // Vote-only credit (voted yes without cosponsoring) is less than the
+            // full points value — capture it so the UI can display the real
+            // number instead of assuming a fixed amount.
+            if (val < fullPoints && (voteOnlyPointsValue === null || val < voteOnlyPointsValue)) {
+              voteOnlyPointsValue = val;
+            }
           } else if (val === 0) {
             oppose.push(row); // Voted against
           }
@@ -295,6 +321,8 @@ export default function BillPage() {
       }
       setNotVoting(notVotingList.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))));
       setPresentVoters(present.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))));
+      setCosponsors(cosponsorsList.sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))));
+      setVoteOnlyPoints(voteOnlyPointsValue);
     })();
   }, [column]);
 
@@ -354,6 +382,17 @@ export default function BillPage() {
     return filtered;
   }, [notVoting, partyFilter, chamberFilter]);
 
+  const filteredCosponsors = useMemo(() => {
+    let filtered = cosponsors;
+    if (partyFilter) {
+      filtered = filtered.filter(m => partyCaucus(String(m.party), String(m.bioguide_id)) === partyFilter);
+    }
+    if (chamberFilter) {
+      filtered = filtered.filter(m => m.chamber === chamberFilter);
+    }
+    return filtered;
+  }, [cosponsors, partyFilter, chamberFilter]);
+
   if (!meta) {
     return <div className="p-8">Loading...</div>;
   }
@@ -362,6 +401,7 @@ export default function BillPage() {
   const actionType = (meta as { action_types?: string }).action_types || '';
   const isVote = actionType.includes('vote');
   const isCosponsor = actionType.includes('cosponsor');
+  const fullPoints = Number(meta.points || 0);
   const position = (meta.position_to_score || '').toUpperCase();
   const isSupport = position === 'SUPPORT';
 
@@ -655,9 +695,9 @@ export default function BillPage() {
                     </div>
                   )}
                   {/* Scoring */}
-                  {formatScoringDescription(meta) && (
+                  {formatScoringDescription(meta, voteOnlyPoints) && (
                     <div className="text-sm text-slate-600 dark:text-slate-300">
-                      <span className="font-medium">Scoring:</span> {formatScoringDescription(meta)}
+                      <span className="font-medium">Scoring:</span> {formatScoringDescription(meta, voteOnlyPoints)}
                     </div>
                   )}
                   {/* Links */}
@@ -804,7 +844,7 @@ export default function BillPage() {
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                               {housemembers.map((member) => {
                                 const memberVal = Number((member as Record<string, unknown>)[column] ?? 0);
-                                const didCosponsor = isCosponsor && isVote && memberVal > 5;
+                                const didCosponsor = isCosponsor && isVote && memberVal >= fullPoints;
                                 return <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} badge={didCosponsor ? "Cosponsored" : undefined} />;
                               })}
                             </div>
@@ -821,7 +861,7 @@ export default function BillPage() {
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                               {senatemembers.map((member) => {
                                 const memberVal = Number((member as Record<string, unknown>)[column] ?? 0);
-                                const didCosponsor = isCosponsor && isVote && memberVal > 5;
+                                const didCosponsor = isCosponsor && isVote && memberVal >= fullPoints;
                                 return <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} badge={didCosponsor ? "Cosponsored" : undefined} />;
                               })}
                             </div>
@@ -836,7 +876,7 @@ export default function BillPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                       {firstSection.map((member) => {
                         const memberVal = Number((member as Record<string, unknown>)[column] ?? 0);
-                        const didCosponsor = isCosponsor && isVote && memberVal > 5;
+                        const didCosponsor = isCosponsor && isVote && memberVal >= fullPoints;
                         return <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} badge={didCosponsor ? "Cosponsored" : undefined} />;
                       })}
                       {firstSection.length === 0 && (
@@ -1014,6 +1054,81 @@ export default function BillPage() {
                             None found
                           </div>
                         )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Cosponsors Section - for combined cosponsor+vote bills, shown separately
+              from the vote outcome above since cosponsorship and the floor vote are
+              two distinct actions tracked in the same score column. */}
+          {isCosponsor && isVote && filteredCosponsors.length > 0 && (
+            <div className="mt-6 pt-6 border-t border-[#E7ECF2] dark:border-slate-800">
+              <h2
+                className="text-sm font-semibold mb-3 text-slate-500 dark:text-slate-400 flex items-center gap-2 cursor-pointer hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
+                onClick={() => setCosponsorsExpanded(!cosponsorsExpanded)}
+              >
+                <svg viewBox="0 0 20 20" className="h-4 w-4 flex-shrink-0" aria-hidden="true" role="img">
+                  <path d="M7.5 13.0l-2.5-2.5 -1.5 1.5 4 4 8-8 -1.5-1.5 -6.5 6.5z" fill="#0A6F7A" />
+                </svg>
+                Cosponsors ({filteredCosponsors.length})
+                <svg
+                  viewBox="0 0 20 20"
+                  className={clsx("h-4 w-4 ml-auto transition-transform", cosponsorsExpanded && "rotate-180")}
+                  aria-hidden="true"
+                  role="img"
+                >
+                  <path d="M5.5 7.5 L10 12 L14.5 7.5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </h2>
+              {cosponsorsExpanded && (
+                <>
+                  {(() => {
+                    const billChamber = inferChamber(meta, column);
+                    const isMultiChamber = billChamber === "";
+
+                    if (isMultiChamber) {
+                      const housemembers = filteredCosponsors.filter(m => m.chamber === "HOUSE");
+                      const senatemembers = filteredCosponsors.filter(m => m.chamber === "SENATE");
+
+                      return (
+                        <div className="space-y-4">
+                          {housemembers.length > 0 && (
+                            <div>
+                              <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2 px-2">
+                                House ({housemembers.length})
+                              </h3>
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                                {housemembers.map((member) => (
+                                  <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {senatemembers.length > 0 && (
+                            <div>
+                              <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2 px-2">
+                                Senate ({senatemembers.length})
+                              </h3>
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                                {senatemembers.map((member) => (
+                                  <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {filteredCosponsors.map((member) => (
+                          <MemberCard key={member.bioguide_id} member={member} onClick={() => setSelectedMember(member)} />
+                        ))}
                       </div>
                     );
                   })()}
