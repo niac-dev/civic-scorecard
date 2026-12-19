@@ -24,6 +24,8 @@ import {
 } from "@/lib/pacData";
 import { GradeChip, VoteIcon } from "@/components/GradeChip";
 import { MiniDistrictMap } from "@/components/MiniDistrictMap";
+import { WarPowersRecordCard } from "@/components/WarPowersRecordCard";
+import { consolidatedWarPowersVotes } from "@/lib/warPowers";
 import { loadSentenceRules, generateSentencesSync, Sentence } from "@/lib/generateSentences";
 
 function formatPositionLegislation(
@@ -406,6 +408,15 @@ export function MemberModal({
   const items = selectedCategory
     ? allItems.filter((it) => it.categories.some((c) => c === selectedCategory))
     : allItems;
+
+  // Consolidated Iran war powers votes are shown as one grouped record, placed
+  // where the first of them would have appeared in the list
+  const wpVotes = useMemo(
+    () => consolidatedWarPowersVotes(metaByCol, row.chamber === "SENATE" ? "SENATE" : "HOUSE"),
+    [metaByCol, row.chamber]
+  );
+  const wpColSet = useMemo(() => new Set(wpVotes.map((v) => v.col)), [wpVotes]);
+  const firstWpIdx = items.findIndex((it) => wpColSet.has(it.col));
 
   // Debug: Log when AIPAC category is selected
   if (selectedCategory === "AIPAC") {
@@ -1192,7 +1203,21 @@ export function MemberModal({
                         {selectedCategory ? `No votes/actions for ${selectedCategory}` : "No votes/actions found"}
                       </div>
                     )}
-                    {items.map((it) => (
+                    {items.map((it, idx) => wpColSet.has(it.col) ? (
+                      idx === firstWpIdx ? (
+                        <WarPowersRecordCard
+                          key="war-powers-record"
+                          member={row}
+                          votes={wpVotes}
+                          metaByCol={metaByCol}
+                          onVoteClick={(col) => {
+                            const m = metaByCol.get(col);
+                            if (onBillClick && m) onBillClick(m, col);
+                            else window.open(`/bill/${encodeURIComponent(col)}`, '_blank');
+                          }}
+                        />
+                      ) : null
+                    ) : (
                       <div
                         key={it.col}
                         className="py-2 flex items-center gap-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/5 -mx-2 px-2 rounded transition"
