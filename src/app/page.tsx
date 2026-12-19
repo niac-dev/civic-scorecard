@@ -10,7 +10,7 @@ import { loadData, loadManualScoringMeta } from "@/lib/loadCsv";
 import { useFilters } from "@/lib/store";
 import type { Row, Meta } from "@/lib/types";
 import { loadPacData, isAipacEndorsed, isDmfiEndorsed, type PacData } from "@/lib/pacData";
-import { GRADE_COLORS, extractVoteInfo, inferChamber, partyBadgeStyle, partyLabel, partyCaucus, isGradeIncomplete, getPhotoUrl, gradeColor, isTrackerOnly } from "@/lib/utils";
+import { GRADE_COLORS, extractVoteInfo, inferChamber, partyBadgeStyle, partyLabel, partyCaucus, isGradeIncomplete, getPhotoUrl, gradeColor, isTrackerOnly, missingBicameralVote } from "@/lib/utils";
 import { getProxiedImageUrl } from "@/lib/imageProxy";
 import USMap from "@/components/USMap";
 import { MemberModal } from "@/components/MemberModal";
@@ -1104,7 +1104,8 @@ export default function Page() {
       const rawVal = (r as Record<string, unknown>)[sortCol];
 
       // Check for chamber mismatch (unless voted in both chambers)
-      const notApplicable = !votedInBothChambers && colCh && colCh !== r.chamber;
+      const notApplicable = (!votedInBothChambers && colCh && colCh !== r.chamber) ||
+        missingBicameralVote(meta, sortCol, r as Record<string, unknown>);
       if (notApplicable) return 2; // always last
 
       // Check for manual actions where member wasn't eligible (null/undefined/empty)
@@ -3023,7 +3024,10 @@ export default function Page() {
                 const votedInBothChambers = hasHouseVote && hasSenateVote;
 
                 // If voted in both chambers, it applies to all members regardless of chamber
-                const notApplicable = !votedInBothChambers && inferredChamber && inferredChamber !== r.chamber;
+                // Also N/A when the bill was voted in both chambers but this member's
+                // chamber has no recorded vote yet (e.g. senators on H.Con.Res.89)
+                const notApplicable = (!votedInBothChambers && inferredChamber && inferredChamber !== r.chamber) ||
+                  missingBicameralVote(meta, c, r as Record<string, unknown>);
 
                 const isManualAction = meta?.type === "MANUAL";
                 const manualActionNotApplicable = isManualAction && (valRaw === null || valRaw === undefined || valRaw === '');
@@ -3118,7 +3122,7 @@ export default function Page() {
                     ) : showDashForPreferredPair ? (
                       <span className="text-lg leading-none text-slate-400">—</span>
                     ) : (
-                      <VoteIcon ok={memberOk} partialOk={isCombinedBill && memberOk && val === 5} />
+                      <VoteIcon ok={memberOk} partialOk={isCombinedBill && memberOk && !didCosponsor} />
                     )}
 
 
@@ -3254,7 +3258,7 @@ export default function Page() {
                                 </>
                               );
                             } else {
-                              const isVoteOnly = isCombinedBill && memberOk && val === 5;
+                              const isVoteOnly = isCombinedBill && memberOk && !didCosponsor;
                               return (
                                 <>
                                   <VoteIcon ok={memberOk} partialOk={isVoteOnly} />

@@ -11,7 +11,10 @@ import {
   isTrue,
   isGradeIncomplete,
   getPhotoUrl,
-  gradeColor
+  gradeColor,
+  memberCanCosponsor,
+  memberMaxPoints,
+  missingBicameralVote
 } from "@/lib/utils";
 import {
   PacData,
@@ -308,6 +311,8 @@ export function MemberModal({
 
         // If voted in both chambers, it applies to all members regardless of chamber
         let notApplicable = !votedInBothChambers && inferredChamber && inferredChamber !== row.chamber;
+        // Bicameral bill but this member's chamber has no recorded vote yet
+        if (missingBicameralVote(meta, c, row as Record<string, unknown>)) notApplicable = true;
 
         // Check raw value before converting to number
         const rawVal = (row as Record<string, unknown>)[c];
@@ -391,7 +396,7 @@ export function MemberModal({
         // Keep items with metadata
         if (!it.meta) return false;
         // Always show Iran committee vote even if not applicable (to show "not on committee" message)
-        if (it.col === 'Banning_Travel_to_Iran_Committee_Vote') return true;
+        if (it.col === 'H_R_2619_Travel_to_Iran_Amendment') return true;
         // Filter out other not applicable items
         return !it.notApplicable;
       });
@@ -1222,10 +1227,16 @@ export function MemberModal({
                                 ) : it.waiver ? (
                                   <span className="text-lg leading-none text-slate-400 dark:text-slate-500">—</span>
                                 ) : (() => {
-                                  // For combined cosponsor+vote bills, vote-only members (val=5) get a light green check
+                                  // For combined cosponsor+vote bills, members who voted yes without
+                                  // cosponsoring earn partial credit (less than the bill's full point
+                                  // value) and get a light green check instead of a solid one. The
+                                  // partial-credit amount varies per bill (e.g. 5 of 10 for H.Con.Res.38,
+                                  // 2 of 7 for H.Con.Res.86), so compare against this bill's own max
+                                  // rather than a hardcoded number.
                                   const billActionType = (it.meta as { action_types?: string })?.action_types || '';
                                   const isCombinedBill = billActionType.includes('cosponsor') && billActionType.includes('vote');
-                                  const isVoteOnly = isCombinedBill && it.ok && it.val === 5;
+                                  const billMaxPoints = memberMaxPoints(it.meta, it.col, row.chamber);
+                                  const isVoteOnly = isCombinedBill && it.ok && it.val > 0 && it.val < billMaxPoints;
                                   return <VoteIcon ok={it.ok} partialOk={isVoteOnly} small />;
                                 })()}
                               </div>
@@ -1238,21 +1249,24 @@ export function MemberModal({
                                     return "Did not vote";
                                   }
                                   if (it.wasPresent) {
-                                    const maxPts = Number(it.meta?.points || 0);
+                                    const maxPts = memberMaxPoints(it.meta, it.col, row.chamber);
                                     const actionType2 = (it.meta as { action_types?: string })?.action_types || '';
-                                    const isCos = actionType2.includes('cosponsor');
+                                    const isCos = actionType2.includes('cosponsor') && memberCanCosponsor(it.meta, it.col, row.chamber);
                                     const prefix = isCos && !it.didCosponsor ? 'Did not cosponsor, voted present' : 'Voted present';
                                     const lost = maxPts - it.val;
                                     return `${prefix} (-${lost.toFixed(1).replace(/\.0$/, '')} pts)`;
                                   }
 
                                   const actionType = (it.meta as { action_types?: string })?.action_types || '';
-                                  const isCosponsor = actionType.includes('cosponsor');
                                   const isVote = actionType.includes('vote');
+                                  // A combined cosponsor + vote bill from the other chamber is vote-only
+                                  // for this member (senators can't cosponsor H.Con.Res.86)
+                                  const isCosponsor = actionType.includes('cosponsor') &&
+                                    !(isVote && !memberCanCosponsor(it.meta, it.col, row.chamber));
                                   const isManual = it.meta?.type === 'MANUAL';
                                   const position = (it.meta?.position_to_score || '').toUpperCase();
                                   const isSupport = position === 'SUPPORT';
-                                  const maxPoints = Number(it.meta?.points || 0);
+                                  const maxPoints = memberMaxPoints(it.meta, it.col, row.chamber);
                                   const noCosponsorBenefit = it.meta?.no_cosponsor_benefit === true ||
                                                              it.meta?.no_cosponsor_benefit === 1 ||
                                                              it.meta?.no_cosponsor_benefit === '1';
@@ -1358,35 +1372,38 @@ export function MemberModal({
                                   // Action-specific description
                                   let actionDescription = '';
 
-                                  // Try to get custom scoring description for manual actions with 3 tiers
-                                  let customDescription = '';
-                                  if (isManual && maxPoints >= 4 && !isCosponsor && !isVote && !it.notApplicable) {
-                                    const displayLabel = it.meta?.display_name || it.meta?.short_title || it.col;
-                                    const scoreKey = `${displayLabel}|${it.val}`;
-                                    customDescription = manualScoringMeta.get(scoreKey) || '';
+                                  if (it.notApplicable) {
+                                    // The only item that reaches render with notApplicable=true is the
+                                    // committee-vote bill (other not-applicable items are filtered out
+                                    // above), where a blank score means the member wasn't on the committee.
+                                    actionDescription = 'Not applicable, not on the committee';
+                                    pointsDisplay = '';
                                   }
 
-                                  // Special handling for Banning Travel to Iran Committee Vote (3-tier manual action)
-                                  if (it.col === 'Banning_Travel_to_Iran_Committee_Vote' && isManual) {
-                                    // Check if member was on the committee (notApplicable means they weren't)
-                                    if (it.notApplicable) {
-                                      actionDescription = 'Not applicable, not on the committee';
-                                      pointsDisplay = '';
-                                    } else if (customDescription) {
-                                      // Use custom description if available
-                                      actionDescription = customDescription;
-                                      // Points already set above
-                                    } else if (it.val >= 4) {
-                                      actionDescription = 'Voted against banning travel to Iran';
-                                      pointsDisplay = ' (+4 pts)';
-                                    } else if (it.val >= 2) {
-                                      actionDescription = 'Tried to remove Iran ban but ultimately voted yes';
-                                      pointsDisplay = ' (+2 pts)';
-                                    } else {
-                                      actionDescription = 'Voted to ban travel to Iran';
-                                      pointsDisplay = ' (-4 pts)';
+                                  // Try to get custom scoring description for manual actions with 3 tiers.
+                                  // manual_scoring_meta.csv keys descriptions by whatever label text the
+                                  // sheet happened to use (sometimes "{bill_number} — {short_title}",
+                                  // sometimes display_name), which can drift out of sync with the current
+                                  // display_name — so try each candidate label instead of just one.
+                                  let customDescription = '';
+                                  if (isManual && maxPoints >= 4 && !isCosponsor && !isVote && !it.notApplicable) {
+                                    const billNumber = it.meta?.bill_number || '';
+                                    const shortTitle = it.meta?.short_title || '';
+                                    const candidateLabels = [
+                                      it.meta?.display_name,
+                                      shortTitle,
+                                      billNumber && shortTitle ? `${billNumber} — ${shortTitle}` : undefined,
+                                      it.col,
+                                    ].filter((label): label is string => Boolean(label));
+                                    for (const label of candidateLabels) {
+                                      const found = manualScoringMeta.get(`${label}|${it.val}`);
+                                      if (found) {
+                                        customDescription = found;
+                                        break;
+                                      }
                                     }
                                   }
+
                                   // General 3-tier manual action handling (for all manual actions)
                                   else if (isManual && maxPoints >= 4 && !isCosponsor && !isVote) {
                                     // Check if member is the sponsor
@@ -1409,18 +1426,21 @@ export function MemberModal({
                                     }
                                   }
                                   else if (isCosponsor && isVote) {
-                                    // Combined cosponsor + vote bill (both tracked in one score column)
+                                    // Combined cosponsor + vote bill (both tracked in one score column).
+                                    // Thresholds are relative to this bill's own max points rather than a
+                                    // hardcoded number — vote-only credit varies per bill (e.g. 5 of 10 for
+                                    // H.Con.Res.38, 2 of 7 for H.Con.Res.86), so a hardcoded "5" mislabeled
+                                    // anyone who voted yes without cosponsoring a bill with a different
+                                    // point scale as "Has not cosponsored".
                                     const isSponsor = it.meta?.sponsor_bioguide_id === row.bioguide_id;
                                     if (isSponsor) {
                                       actionDescription = 'Sponsored + Voted in favor';
-                                    } else if (it.val > 5) {
+                                    } else if (it.val > 0 && it.val >= maxPoints) {
                                       actionDescription = 'Cosponsored + Voted in favor';
-                                    } else if (it.val === 5) {
+                                    } else if (it.val > 0) {
                                       actionDescription = 'Voted in favor';
-                                    } else if (it.val === 0) {
-                                      actionDescription = 'Voted against';
                                     } else {
-                                      actionDescription = 'Has not cosponsored';
+                                      actionDescription = 'Voted against';
                                     }
                                   } else if (isCosponsor) {
                                     // Check if this is part of a preferred pair

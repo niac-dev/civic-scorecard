@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { loadData } from "@/lib/loadCsv";
 import type { Row, Meta } from "@/lib/types";
 import { loadPacData, isAipacEndorsed, isDmfiEndorsed, type PacData } from "@/lib/pacData";
-import { GRADE_COLORS, partyBadgeStyle, partyLabel, isGradeIncomplete, getPhotoUrl, isTrackerOnly } from "@/lib/utils";
+import { GRADE_COLORS, partyBadgeStyle, partyLabel, isGradeIncomplete, getPhotoUrl, isTrackerOnly, memberCanCosponsor, memberMaxPoints, missingBicameralVote } from "@/lib/utils";
 import { GradeChip, VoteIcon } from "@/components/GradeChip";
 import { BillModal } from "@/components/BillModal";
 import clsx from "clsx";
@@ -37,10 +37,12 @@ function inferChamber(meta: Meta | undefined, col: string): "HOUSE" | "SENATE" |
   return "";
 }
 
-function formatPositionDetail(meta: Meta | undefined): string {
+function formatPositionDetail(meta: Meta | undefined, col: string, memberChamber: string | undefined): string {
   const position = (meta?.position_to_score || '').toUpperCase();
   const actionType = (meta as { action_types?: string })?.action_types || '';
-  const isCosponsor = actionType.includes('cosponsor');
+  // Members can't cosponsor the other chamber's bills, so for them it's a vote position
+  const isCosponsor = actionType.includes('cosponsor') &&
+    !(actionType.includes('vote') && !memberCanCosponsor(meta, col, memberChamber));
   const isSupport = position === 'SUPPORT';
 
   if (isCosponsor) {
@@ -180,6 +182,8 @@ export default function MemberPage() {
 
       // Only filter by chamber if not voted in both chambers
       let na = !votedInBothChambers && inferred && inferred !== row.chamber;
+      // Bicameral bill but this member's chamber has no recorded vote yet
+      if (missingBicameralVote(meta, col, row as Record<string, unknown>)) na = true;
       const raw = (row as Record<string, unknown>)[col];
       const val = Number(raw ?? 0);
 
@@ -627,13 +631,13 @@ export default function MemberPage() {
                                     {label}
                                   </div>
                                   <div className="text-[11px] text-slate-600 mb-1">
-                                    <span className="font-medium">NIAC Action Position:</span> {formatPositionDetail(meta)}
+                                    <span className="font-medium">NIAC Action Position:</span> {formatPositionDetail(meta, col, row.chamber)}
                                   </div>
                                   {meta?.points && (
                                     <div className="text-[11px] text-slate-600 mb-1">
                                       <span className="font-medium">Points:</span> {(() => {
                                         const earnedPoints = Number(val);
-                                        const basePoints = Number(meta.points);
+                                        const basePoints = memberMaxPoints(meta, col, row.chamber);
                                         const actionTypes = (meta as { action_types?: string }).action_types || "";
                                         const isCosponsor = actionTypes.includes("cosponsor");
                                         const position = (stance || "").toUpperCase();
@@ -672,23 +676,40 @@ export default function MemberPage() {
                                         {(() => {
                                           const actionTypes = (meta as { action_types?: string }).action_types || "";
                                           const isVote = actionTypes.includes("vote");
-                                          const isCosponsor = actionTypes.includes("cosponsor");
+                                          const canCosponsor = memberCanCosponsor(meta, col, row.chamber);
+                                          // Bicameral combined bill seen by the other chamber: vote only
+                                          const isCosponsor = actionTypes.includes("cosponsor") && !(isVote && !canCosponsor);
                                           const position = (stance || "").toUpperCase();
                                           const isSupport = position === "SUPPORT";
                                           const gotPoints = val > 0;
+
+                                          const maxPts = memberMaxPoints(meta, col, row.chamber);
 
                                           if (wasAbsent && isVote) {
                                             return <span title="Did not vote">Did Not Vote</span>;
                                           }
                                           if (wasPresent && isVote) {
-                                            const maxPts = Number(meta?.points || 0);
                                             const didCos = Number((row as Record<string, unknown>)[`${col}_cosponsor`] ?? 0) === 1;
                                             const prefix = isCosponsor && !didCos ? 'Did not cosponsor, voted present' : 'Voted present';
                                             const lost = maxPts - Number(val);
                                             return `${prefix} (-${lost.toFixed(1).replace(/\.0$/, '')} pts)`;
                                           }
 
-                                          if (isCosponsor) {
+                                          if (isVote && isCosponsor) {
+                                            // Combined cosponsor + vote bill (both tracked in one score
+                                            // column). Compare against this bill's own max points rather
+                                            // than assuming a fixed vote-only value, since the partial
+                                            // credit for voting yes without cosponsoring varies per bill
+                                            // (e.g. 5 of 10 for H.Con.Res.38, 2 of 7 for H.Con.Res.86).
+                                            const numVal = Number(val);
+                                            if (numVal <= 0) {
+                                              return "Voted Against";
+                                            } else if (numVal >= maxPts) {
+                                              return "Cosponsored + Voted in Favor";
+                                            } else {
+                                              return "Voted in Favor";
+                                            }
+                                          } else if (isCosponsor) {
                                             const didCosponsor = isSupport ? gotPoints : !gotPoints;
                                             return didCosponsor ? "Cosponsored" : "Has Not Cosponsored";
                                           } else if (isVote) {
