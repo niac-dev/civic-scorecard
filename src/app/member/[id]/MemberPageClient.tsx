@@ -7,6 +7,8 @@ import { loadPacData, isAipacEndorsed, isDmfiEndorsed, type PacData } from "@/li
 import { GRADE_COLORS, partyBadgeStyle, partyLabel, isGradeIncomplete, getPhotoUrl, isTrackerOnly, memberCanCosponsor, memberMaxPoints, missingBicameralVote } from "@/lib/utils";
 import { GradeChip, VoteIcon } from "@/components/GradeChip";
 import { BillModal } from "@/components/BillModal";
+import { WarPowersRecordCard } from "@/components/WarPowersRecordCard";
+import { consolidatedWarPowersVotes } from "@/lib/warPowers";
 import clsx from "clsx";
 
 function isTrue(v: unknown): boolean {
@@ -606,6 +608,10 @@ export default function MemberPage() {
 
                     const sortedCategories = Array.from(itemsByCategory.keys()).sort();
 
+                    // Consolidated Iran war powers votes become one grouped, full-width record
+                    const wpVotes = consolidatedWarPowersVotes(metaByCol, row.chamber === "SENATE" ? "SENATE" : "HOUSE");
+                    const wpColSet = new Set(wpVotes.map((v) => v.col));
+
                     return sortedCategories.map((category) => {
                       const categoryItems = itemsByCategory.get(category) || [];
                       const fieldSuffix = category.replace(/\s+&\s+/g, "_").replace(/[\/-]/g, "_").replace(/\s+/g, "_");
@@ -619,7 +625,24 @@ export default function MemberPage() {
                             <GradeChip grade={grade} size="large" />
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 gap-3">
-                            {categoryItems.map(({ col, meta, ok, waiver, label, stance, val }) => {
+                            {categoryItems.map(({ col, meta, ok, waiver, label, stance, val }, idx) => {
+                              if (wpColSet.has(col)) {
+                                if (idx !== categoryItems.findIndex((ci) => wpColSet.has(ci.col))) return null;
+                                return (
+                                  <div key="war-powers-record" className="md:col-span-2 lg:col-span-3 print:col-span-3 rounded-lg border border-[#E7ECF2] bg-white px-3">
+                                    <WarPowersRecordCard
+                                      lightOnly
+                                      member={row}
+                                      votes={wpVotes}
+                                      metaByCol={metaByCol}
+                                      onVoteClick={(c) => {
+                                        const m = metaByCol.get(c);
+                                        if (m) setSelectedBill({ meta: m, column: c });
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              }
                               // Check if member was absent or voted present
                               const absentCol = `${col}_absent`;
                               const wasAbsent = Boolean((row as Record<string, unknown>)[absentCol]);

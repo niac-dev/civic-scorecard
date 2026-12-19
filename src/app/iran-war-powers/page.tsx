@@ -7,6 +7,12 @@ import {
   consolidatedWarPowersVotes,
   warPowersVoteState,
   warPowersSummary,
+  warPowersRecord,
+  WAR_POWERS_RECORD_COLORS,
+  WAR_POWERS_RECORD_DESCRIPTIONS,
+  WAR_POWERS_RECORD_LABELS,
+  WAR_POWERS_RECORD_ORDER,
+  type WarPowersRecordKind,
   type WarPowersVote,
 } from "@/lib/warPowers";
 import {
@@ -299,6 +305,8 @@ export default function IranWarPowersPage() {
   const [chamberFilter, setChamberFilter] = useState<("HOUSE" | "SENATE")[]>([]);
   const [partyFilter, setPartyFilter] = useState<("Democrat" | "Republican")[]>([]);
   const [statusFilter, setStatusFilter] = useState<"support" | "oppose" | "flips" | null>(null);
+  // Shape of a member's whole war powers record (consistent supporter, came around, ...)
+  const [recordFilter, setRecordFilter] = useState<WarPowersRecordKind | null>(null);
   const [showDropdown, setShowDropdown] = useState(false);
 
   // Ref for scrolling to results
@@ -427,6 +435,12 @@ export default function IranWarPowersPage() {
       });
     }
 
+    if (recordFilter) {
+      result = result.filter(
+        (r) => !isNonVotingDelegate(r) && warPowersRecord(r, r.chamber === "SENATE" ? wpVotes.SENATE : wpVotes.HOUSE).kind === recordFilter
+      );
+    }
+
     // Sort by chamber (Senate first), then name
     return result.sort((a, b) => {
       if (a.chamber !== b.chamber) {
@@ -434,7 +448,36 @@ export default function IranWarPowersPage() {
       }
       return (a.full_name || "").localeCompare(b.full_name || "");
     });
-  }, [rows, chamberFilter, partyFilter, searchTab, searchQuery, myLawmakers, statusFilter, wpVotes]);
+  }, [rows, chamberFilter, partyFilter, searchTab, searchQuery, myLawmakers, statusFilter, recordFilter, wpVotes]);
+
+  // How many sitting members in each chamber have each record shape
+  const recordCounts = useMemo(() => {
+    const empty = (): Record<WarPowersRecordKind, number> => ({ supporter: 0, around: 0, wavered: 0, opponent: 0 });
+    const out = { HOUSE: empty(), SENATE: empty() };
+    rows.forEach((r) => {
+      if (String((r as Record<string, unknown>).in_office ?? "1") === "0") return;
+      if (isNonVotingDelegate(r)) return;
+      const ch = r.chamber === "SENATE" ? "SENATE" : "HOUSE";
+      const kind = warPowersRecord(r, wpVotes[ch]).kind;
+      if (kind) out[ch][kind] += 1;
+    });
+    return out;
+  }, [rows, wpVotes]);
+
+  const handleRecordClick = (chamber: "SENATE" | "HOUSE", kind: WarPowersRecordKind) => {
+    if (recordFilter === kind && chamberFilter.length === 1 && chamberFilter[0] === chamber) {
+      setRecordFilter(null);
+      setChamberFilter([]);
+      return;
+    }
+    setRecordFilter(kind);
+    setChamberFilter([chamber]);
+    setStatusFilter(null);
+    setPartyFilter([]);
+    setSearchQuery("");
+    setMyLawmakers([]);
+    setTimeout(() => { resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, 50);
+  };
 
   // Sorted member lists for hemicycle dots, left → right.
   // A member is plotted if they cast at least one yes/no across the consolidated
@@ -532,6 +575,7 @@ export default function IranWarPowersPage() {
   };
 
   const handleClear = () => {
+    setRecordFilter(null);
     setSearchQuery("");
     setMyLawmakers([]);
     setSearchError(null);
@@ -542,6 +586,7 @@ export default function IranWarPowersPage() {
   const hasResults =
     (searchTab === "name" ? searchQuery.trim().length > 0 : myLawmakers.length > 0) ||
     statusFilter !== null ||
+    recordFilter !== null ||
     chamberFilter.length > 0 ||
     partyFilter.length > 0;
 
@@ -568,8 +613,9 @@ export default function IranWarPowersPage() {
         : statusFilter === "flips"
         ? " who flipped their vote on war powers"
         : "";
-    return `${count} ${partyPart}${memberType}${positionPart}`;
-  }, [hasResults, filtered, partyFilter, chamberFilter, statusFilter]);
+    const recordPart = recordFilter ? ` whose record is “${WAR_POWERS_RECORD_LABELS[recordFilter].toLowerCase()}”` : "";
+    return `${count} ${partyPart}${memberType}${positionPart}${recordPart}`;
+  }, [hasResults, filtered, partyFilter, chamberFilter, statusFilter, recordFilter]);
 
   const toggleChamber = (c: "SENATE" | "HOUSE") =>
     setChamberFilter(prev => prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]);
@@ -844,6 +890,54 @@ export default function IranWarPowersPage() {
         </div>
       </div>
 
+      {/* By record: the shape of each sitting member's war powers record */}
+      <div className="border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3">
+        <div className="max-w-2xl mx-auto space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-xs font-bold text-slate-700 dark:text-slate-300">By record</h2>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">Tap a group to see who</span>
+          </div>
+          {(["SENATE", "HOUSE"] as const).map((ch) => {
+            const counts = recordCounts[ch];
+            const total = WAR_POWERS_RECORD_ORDER.reduce((n, k) => n + counts[k], 0);
+            if (total === 0) return null;
+            const label = WAR_POWERS_RECORD_ORDER.map((k) => `${counts[k]} ${WAR_POWERS_RECORD_LABELS[k].toLowerCase()}`).join(", ");
+            return (
+              <div key={ch}>
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">{ch === "SENATE" ? "Senate" : "House"}</div>
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10" role="img" aria-label={`${ch === "SENATE" ? "Senate" : "House"}: ${label}`}>
+                  {WAR_POWERS_RECORD_ORDER.filter((k) => counts[k] > 0).map((k) => (
+                    <span key={k} style={{ width: `${(counts[k] / total) * 100}%`, background: WAR_POWERS_RECORD_COLORS[k].bar }} />
+                  ))}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {WAR_POWERS_RECORD_ORDER.map((k) => {
+                    const active = recordFilter === k && chamberFilter.length === 1 && chamberFilter[0] === ch;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => handleRecordClick(ch, k)}
+                        disabled={counts[k] === 0}
+                        title={WAR_POWERS_RECORD_DESCRIPTIONS[k]}
+                        aria-pressed={active}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                          active ? "ring-2 ring-[#30558C]" : "hover:brightness-95"
+                        }`}
+                        style={{ background: WAR_POWERS_RECORD_COLORS[k].bg, color: WAR_POWERS_RECORD_COLORS[k].fg }}
+                      >
+                        <span className="inline-block h-2 w-2 rounded-full" style={{ background: WAR_POWERS_RECORD_COLORS[k].bar }} />
+                        <strong>{counts[k]}</strong> {WAR_POWERS_RECORD_LABELS[k]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Filter bar */}
       <div className="border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
         {/* Toggle row — always visible */}
@@ -855,7 +949,7 @@ export default function IranWarPowersPage() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h18M7 8h10M11 12h4" />
           </svg>
           Filters
-          {(chamberFilter.length > 0 || partyFilter.length > 0 || statusFilter !== null) && (
+          {(chamberFilter.length > 0 || partyFilter.length > 0 || statusFilter !== null || recordFilter !== null) && (
             <span className="w-1.5 h-1.5 rounded-full bg-[#30558C]" />
           )}
           <svg className={`w-3 h-3 transition-transform ${filterBarOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
