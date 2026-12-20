@@ -13,6 +13,7 @@ type FiltersState = {
   myLawmakers: string[];   // array of full names from address search
   billColumn: string;      // column name for bill search
   navVisible: boolean;     // whether bottom nav should be visible
+  filtersCollapsed: boolean; // filter panel hidden; toggled from the header bar
 
   set: (
     patch: Partial<Omit<FiltersState, "set" | "toggleCategory" | "clearCategories" | "setMyLawmakers" | "setNavVisible">>
@@ -43,6 +44,8 @@ export const useFilters = create<FiltersState>((set) => ({
   myLawmakers: [],
   billColumn: "",
   navVisible: true,
+  // Collapsed by default on phones (< 768px), open on larger screens
+  filtersCollapsed: typeof window !== "undefined" ? window.innerWidth < 768 : false,
 
   set: (patch) =>
     set((prev) => ({
