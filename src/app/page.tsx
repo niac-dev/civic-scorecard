@@ -300,29 +300,6 @@ export default function Page() {
   const [sentenceRules, setSentenceRules] = useState<Awaited<ReturnType<typeof loadSentenceRules>>>([]);
   const [showAipacModal, setShowAipacModal] = useState<boolean>(false);
 
-  // Header hide/show on scroll
-  const [headerVisible, setHeaderVisible] = useState(true);
-  const lastScrollY = useRef(0);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      const currentScrollY = window.scrollY;
-      const scrollingDown = currentScrollY > lastScrollY.current;
-      const scrolledPastThreshold = currentScrollY > 100;
-
-      if (scrollingDown && scrolledPastThreshold) {
-        setHeaderVisible(false);
-      } else {
-        setHeaderVisible(true);
-      }
-
-      lastScrollY.current = currentScrollY;
-    };
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
   // Lock document scroll on the home page so stray scrollIntoView /
   // focus calls can't shift the viewport. Inner scroll containers still work.
   useEffect(() => {
@@ -1594,9 +1571,28 @@ export default function Page() {
   }, [selectedCell, visibleRows, metaByCol, billCols, cols, maxPointsByCol]);
 
   return (
-    <div className="flex flex-col h-[100svh] overflow-hidden pt-20 md:pt-24">
-      {/* Header Band - fixed to viewport for full width */}
-      <div className={`fixed top-0 left-0 right-0 bg-[#002b49] dark:bg-slate-900 py-2 px-0 md:px-4 border-b border-[#001a2e] dark:border-slate-900 z-50 transition-transform duration-300 ${headerVisible ? "translate-y-0" : "-translate-y-full"}`}>
+    <div className="flex flex-col h-[100svh] supports-[height:100dvh]:h-[100dvh] overflow-hidden">
+      {/* Header Band - in the page flow (no padding guesswork), bled to the full viewport width */}
+      <div className="relative shrink-0 w-screen ml-[calc(50%-50vw)] bg-[#002b49] dark:bg-slate-900 py-2 px-0 md:px-4 border-b border-[#001a2e] dark:border-slate-900 z-50">
+        {f.viewMode !== "find" && (
+          <button
+            type="button"
+            onClick={() => f.set({ filtersCollapsed: !f.filtersCollapsed })}
+            aria-expanded={!f.filtersCollapsed}
+            aria-label={f.filtersCollapsed ? "Show filters" : "Hide filters"}
+            className={clsx(
+              "absolute left-3 md:left-6 top-1/2 -translate-y-1/2 flex items-center gap-1.5 h-9 px-2.5 rounded-full text-xs font-semibold transition-colors",
+              f.filtersCollapsed
+                ? "text-white/85 hover:bg-white/10"
+                : "bg-white text-[#002b49]"
+            )}
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 5h18M6 12h12M10 19h4" />
+            </svg>
+            <span className="hidden sm:inline">Filters</span>
+          </button>
+        )}
         <div className="max-w-7xl mx-auto flex items-center justify-center gap-3">
           <a href="https://www.niacaction.org" target="_blank" rel="noopener noreferrer" className="flex-shrink-0">
             <img
@@ -1611,9 +1607,11 @@ export default function Page() {
         </div>
       </div>
 
-      <div className={`flex-1 flex flex-col min-h-0 ${f.viewMode === "find" ? "p-0" : "space-y-2 px-0 pt-2 pb-2 md:p-3"}`}>
+      <div className={`flex-1 flex flex-col min-h-0 ${f.viewMode === "find" ? "p-0" : "space-y-2 px-0 pt-2 pb-0 md:p-3"}`}>
         {f.viewMode !== "find" ? (
+          <div hidden={f.filtersCollapsed}>
           <Filters filteredCount={sorted.length} metaByCol={metaByCol} selectedMapBill={selectedMapBill} setSelectedMapBill={setSelectedMapBill} setSortCol={setSortCol} setSortDir={setSortDir} tableScrollRef={tableScrollRef} rows={rows} cols={cols} onSelectMember={setSelected} />
+          </div>
         ) : null}
       {selected && (
         <MemberModal
@@ -1655,7 +1653,7 @@ export default function Page() {
       )}
 
       {/* Views Container */}
-      <div className="relative flex-1 flex flex-col min-h-0 pb-14">
+      <div className="relative flex-1 flex flex-col min-h-0 md:pb-14">
         {/* Find View */}
         {f.viewMode === "find" && (
         <div
@@ -2254,11 +2252,11 @@ export default function Page() {
         {/* Table View */}
         <div
           className={clsx(
-            "card rounded-lg md:rounded-2xl overflow-visible w-fit max-w-full relative",
+            "card rounded-lg md:rounded-2xl overflow-visible w-fit max-w-full relative flex flex-col min-h-0",
             (f.viewMode === "map" || f.viewMode === "tracker" || f.viewMode === "find") && "hidden"
           )}
         >
-          <div ref={tableScrollRef} className={clsx("overflow-y-auto min-h-[300px] max-h-[calc(100svh-11rem)] pb-20 md:pb-4 rounded-lg md:rounded-2xl scrollbar-hide", hasHorizontalOverflow ? "overflow-x-auto" : "overflow-x-hidden")} onScroll={handleScroll} style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', touchAction: hasHorizontalOverflow ? 'pan-x pan-y' : 'pan-y' }}>
+          <div ref={tableScrollRef} className={clsx("overflow-y-auto min-h-0 pb-24 md:pb-4 rounded-lg md:rounded-2xl scrollbar-hide", hasHorizontalOverflow ? "overflow-x-auto" : "overflow-x-hidden")} onScroll={handleScroll} style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', touchAction: hasHorizontalOverflow ? 'pan-x pan-y' : 'pan-y' }}>
             {/* Header wrapper - extends full width for shadow */}
             <div className="sticky top-0 z-30 min-w-max w-full bg-white/70 dark:bg-slate-900/85 backdrop-blur-xl border-b border-[#E7ECF2] dark:border-slate-900 shadow-sm">
             {/* Header */}
@@ -3413,7 +3411,7 @@ export default function Page() {
         {/* Tracker View */}
         <div
           className={clsx(
-            "card rounded-lg md:rounded-2xl overflow-visible",
+            "card rounded-lg md:rounded-2xl overflow-visible flex flex-col min-h-0",
             f.viewMode !== "tracker" && "hidden"
           )}
         >
@@ -3431,7 +3429,7 @@ export default function Page() {
               </button>
             </div>
           )}
-          <div ref={trackerScrollRef} className="overflow-x-hidden overflow-y-auto min-h-[300px] max-h-[calc(100svh-11rem)] pb-20 md:pb-4 rounded-lg md:rounded-2xl w-full relative" style={{ overscrollBehavior: 'contain', touchAction: 'pan-y' }} onScroll={(e) => {
+          <div ref={trackerScrollRef} className="overflow-x-hidden overflow-y-auto min-h-0 pb-24 md:pb-4 rounded-lg md:rounded-2xl w-full relative" style={{ overscrollBehavior: 'contain', touchAction: 'pan-y' }} onScroll={(e) => {
             e.currentTarget.scrollLeft = 0;
             const currentScrollY = e.currentTarget.scrollTop;
             const scrollingDown = currentScrollY > lastContainerScrollY.current;
@@ -4225,13 +4223,8 @@ function AlphabetStrip({
 
 function Filters({ filteredCount, metaByCol, selectedMapBill, setSelectedMapBill, setSortCol, setSortDir, tableScrollRef, rows, cols, onSelectMember }: { filteredCount: number; metaByCol: Map<string, Meta>; selectedMapBill: string; setSelectedMapBill: (value: string) => void; setSortCol: (col: string) => void; setSortDir: (dir: "GOOD_FIRST" | "BAD_FIRST") => void; tableScrollRef: React.RefObject<HTMLDivElement | null>; rows: Row[]; cols: string[]; onSelectMember?: (member: Row) => void }) {
   const f = useFilters();
-  // Default to collapsed on mobile (< 768px)
-  const [isCollapsed, setIsCollapsed] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return window.innerWidth < 768;
-    }
-    return false;
-  });
+  // Collapse state lives in the store; the toggle is in the header bar
+  const isCollapsed = f.filtersCollapsed;
 
   // Territories without senators
   const territoriesWithoutSenate = ["VI", "PR", "DC", "AS", "GU", "MP"];
@@ -4262,27 +4255,7 @@ function Filters({ filteredCount, metaByCol, selectedMapBill, setSelectedMapBill
   if (f.viewMode === "map") {
     return (
       <div className="mb-1 px-2 md:px-0 relative">
-        {/* Collapse/Expand caret - fixed position */}
-        <button
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          className={clsx(
-            "absolute left-0 top-0 flex items-center justify-center w-4 h-4 rounded border transition-colors z-20",
-            isCollapsed
-              ? "border-[#E7ECF2] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400"
-              : "border-[#4B8CFB] bg-[#4B8CFB] hover:bg-[#3b7ce8] text-white"
-          )}
-        >
-          <svg
-            className={clsx("w-2.5 h-2.5 transition-transform", isCollapsed ? "-rotate-90" : "rotate-0")}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={3}
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
-        <div className="flex items-end gap-2 overflow-x-auto pb-1 pl-6">
+        <div className="flex items-end gap-2 overflow-x-auto pb-1">
         {!isCollapsed && (
         <>
           {/* Chamber - Mobile dropdown */}
@@ -4359,28 +4332,8 @@ function Filters({ filteredCount, metaByCol, selectedMapBill, setSelectedMapBill
   if (f.viewMode === "tracker") {
     return (
       <div className="mb-1 px-2 md:px-0 space-y-1 relative">
-        {/* Collapse/Expand caret - fixed position */}
-        <button
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          className={clsx(
-            "absolute left-0 top-0 flex items-center justify-center w-4 h-4 rounded border transition-colors z-20",
-            isCollapsed
-              ? "border-[#E7ECF2] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400"
-              : "border-[#4B8CFB] bg-[#4B8CFB] hover:bg-[#3b7ce8] text-white"
-          )}
-        >
-          <svg
-            className={clsx("w-2.5 h-2.5 transition-transform", isCollapsed ? "-rotate-90" : "rotate-0")}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={3}
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
         {/* Row 1: Chamber + Search (mobile) / Issues + Chamber + Search (desktop) */}
-        <div className="flex items-end gap-2 md:gap-3 overflow-x-auto pb-1 pl-6">
+        <div className="flex items-end gap-2 md:gap-3 overflow-x-auto pb-1">
         {!isCollapsed && (
         <>
           {/* Issues dropdown - Desktop only on first row */}
@@ -4525,28 +4478,8 @@ function Filters({ filteredCount, metaByCol, selectedMapBill, setSelectedMapBill
   // Scorecard view filters - single line: Issues | Chamber | Party | State | Search
   return (
     <div className="mb-1 px-2 md:px-0 space-y-1 relative">
-      {/* Collapse/Expand caret - fixed position */}
-      <button
-        onClick={() => setIsCollapsed(!isCollapsed)}
-        className={clsx(
-          "absolute left-0 top-0 flex items-center justify-center w-4 h-4 rounded border transition-colors z-20",
-          isCollapsed
-            ? "border-[#E7ECF2] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400"
-            : "border-[#4B8CFB] bg-[#4B8CFB] hover:bg-[#3b7ce8] text-white"
-        )}
-      >
-        <svg
-          className={clsx("w-2.5 h-2.5 transition-transform", isCollapsed ? "-rotate-90" : "rotate-0")}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={3}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
       {/* Row 1: Chamber + Party + State + Search (mobile) / All filters (desktop) */}
-      <div className="flex items-end gap-2 md:gap-3 overflow-x-auto pb-1 pl-6">
+      <div className="flex items-end gap-2 md:gap-3 overflow-x-auto pb-1">
       {!isCollapsed && (
       <>
         {/* Issues dropdown - Desktop only on first row */}
