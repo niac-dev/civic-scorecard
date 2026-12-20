@@ -3852,8 +3852,8 @@ export default function Page() {
                       /* Grouped by category when no sort is active */
                       sortedCategories.map((category) => (
                         <div key={category}>
-                          {/* Category Header */}
-                          <div className="bg-slate-100 dark:bg-slate-800 border-b border-[#E7ECF2] dark:border-slate-900 px-4 py-3 text-center">
+                          {/* Category Header - sticks to the top (under the column header on desktop) while its bills scroll by */}
+                          <div className="sticky top-0 md:top-[45px] z-20 bg-slate-100 dark:bg-slate-800 border-b border-[#E7ECF2] dark:border-slate-900 px-4 py-3 text-center">
                             <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">
                               {category}
                             </h3>
